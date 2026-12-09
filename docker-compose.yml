@@ -1,0 +1,68 @@
+# =============================================================================
+# Starts PostgreSQL and the API together:
+#
+#   cp .env.example .env
+#   docker compose up --build
+#
+# Settings come from the .env file. Docker Compose reads it automatically
+# and replaces each ${NAME} below with its value. ${NAME:?message} stops with
+# that message if the variable is missing, instead of starting with an empty
+# password.
+# =============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:?set DB_USER in .env (copy .env.example to .env)}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env (copy .env.example to .env)}
+    volumes:
+      # The postgres image runs every .sql file in this folder, in name
+      # order, the first time the database is created. That loads the schema,
+      # then the sample data, then creates an empty database for the tests.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./db/test-db.sql:/docker-entrypoint-initdb.d/03-test-db.sql:ro
+      # A named volume keeps the data when the containers stop.
+      # "docker compose down -v" deletes it, so the next start reloads the
+      # schema and sample data from scratch.
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Published on the host, so you can connect with psql and run the
+      # tests from your machine.
+      - "${DB_HOST_PORT:-5432}:5432"
+    healthcheck:
+      # -h localhost makes pg_isready connect over TCP. While the init
+      # scripts above are running, PostgreSQL only listens on a local socket,
+      # so this check only passes once the schema and data are fully loaded.
+      # $$ stops Compose from replacing the variables itself; the shell
+      # inside the container does it.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    environment:
+      # Inside the Compose network, the database's host name is its service
+      # name, "db", and it always listens on 5432.
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      DB_SSLMODE: disable
+      PORT: "8080"
+    ports:
+      - "${API_HOST_PORT:-8080}:8080"
+    depends_on:
+      db:
+        # Wait for the healthcheck above, not just for the container to
+        # start, so the API never starts before the data is loaded.
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:

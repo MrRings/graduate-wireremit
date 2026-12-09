@@ -1,0 +1,7 @@
+# Files Docker leaves out of the build. Keeping .env out means a real
+# password can never end up inside the image.
+.git
+.github
+.env
+*.md
+docker-compose.yml

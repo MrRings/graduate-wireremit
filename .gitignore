@@ -1,0 +1,9 @@
+# Real settings and passwords: never commit these.
+.env
+
+# Compiled binaries.
+/api
+/bin/
+
+# Test coverage output.
+*.out

@@ -1,0 +1,94 @@
+# =============================================================================
+# Continuous integration: runs on every push and pull request.
+#
+# Two jobs run side by side:
+#   test   - checks formatting, runs go vet and every test against a real
+#            PostgreSQL database.
+#   docker - builds the image, starts the whole stack with Docker Compose and
+#            checks that it answers, exactly as a reviewer would run it.
+# =============================================================================
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # A PostgreSQL container that runs next to the job, reachable on
+    # localhost:5432. These credentials only exist inside this throwaway CI
+    # container, so they are not secrets.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wiremit
+          POSTGRES_PASSWORD: wiremit
+          POSTGRES_DB: wiremit_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wiremit -d wiremit_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      TEST_DATABASE_URL: postgres://wiremit:wiremit@localhost:5432/wiremit_test?sslmode=disable
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          # Use the Go version written in go.mod.
+          go-version-file: go.mod
+
+      - name: Check formatting
+        # gofmt -l lists files that are not formatted. Fail if there are any.
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        # -race finds data races, -count=1 turns off the test cache.
+        run: go test -race -count=1 -v ./...
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env from the example
+        run: cp .env.example .env
+
+      - name: Build and start the stack
+        # --wait returns once every container's healthcheck passes.
+        run: docker compose up --build --detach --wait
+
+      - name: Smoke test the API
+        run: |
+          set -eux
+          curl -fsS http://localhost:8080/health
+          curl -fsS -X POST http://localhost:8080/transfers \
+            -H 'Content-Type: application/json' \
+            -d '{"customerId": 1, "recipientId": 1, "amount": 100}'
+          # An invalid amount must be refused with 400.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/transfers \
+            -H 'Content-Type: application/json' \
+            -d '{"customerId": 1, "recipientId": 1, "amount": 5}')" = 400
+
+      - name: Run the report queries
+        run: docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < db/queries.sql
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes
