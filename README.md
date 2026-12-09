@@ -84,16 +84,29 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < d
 
 ## Running the tests
 
-The fee and money tests need nothing but Go:
+The easiest way needs only Docker, on any operating system. It starts the
+database if it is not already running, then runs every test inside a
+container:
+
+```bash
+docker compose --profile test run --rm test
+```
+
+The API tests send real HTTP requests to the API backed by a real PostgreSQL
+database, so the SQL is tested too. Docker Compose creates a separate, empty
+`wiremit_test` database for them, so the tests never touch the data in the
+main database.
+
+If you have Go installed, you can also run the tests directly. The fee and
+money tests need nothing else:
 
 ```bash
 go test ./...
 ```
 
-The API tests send real HTTP requests to the API backed by a real PostgreSQL
-database, so the SQL is tested too. Docker Compose creates a separate,
-empty `wiremit_test` database for them, so the tests never touch the data in
-the main database. With the stack running (use the password from your `.env`):
+For the API tests too, start the stack and point the tests at the test
+database (use the password from your `.env`). This is bash syntax; on Windows
+use Git Bash or WSL:
 
 ```bash
 TEST_DATABASE_URL='postgres://wiremit:change-me-locally@localhost:5432/wiremit_test?sslmode=disable' go test -race ./...
@@ -104,8 +117,8 @@ Without `TEST_DATABASE_URL` the API tests are skipped, not failed.
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on
 every push. One job checks formatting, runs `go vet` and runs every test
 against a PostgreSQL service container. A second job builds the Docker image,
-starts the whole stack with Docker Compose, calls the API and runs the report
-queries.
+starts the whole stack with Docker Compose, calls the API, runs the report
+queries and runs the tests with the Docker command above.
 
 ## Project layout
 

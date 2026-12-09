@@ -85,6 +85,10 @@ jobs:
       - name: Run the report queries
         run: docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < db/queries.sql
 
+      - name: Run the tests inside Docker
+        # The same command the README gives for running tests without Go.
+        run: docker compose --profile test run --rm test
+
       - name: Show logs if something failed
         if: failure()
         run: docker compose logs

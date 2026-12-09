@@ -64,5 +64,29 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Runs every test inside Docker, so no Go install is needed:
+  #
+  #   docker compose --profile test run --rm test
+  #
+  # The "test" profile means "docker compose up" does not start this service;
+  # it only runs when asked for by name.
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      # Reuse the first stage of the Dockerfile, which already has the Go
+      # toolchain, the downloaded modules and a copy of the source code.
+      target: build
+    environment:
+      # The tests use the separate wiremit_test database created by
+      # db/test-db.sql, so they never wipe the main database. The password
+      # is placed in a URL here, so keep it to letters, digits and dashes.
+      TEST_DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@db:5432/wiremit_test?sslmode=disable
+    # -count=1 turns off the test cache, so the tests always really run.
+    command: ["go", "test", "-count=1", "-v", "./..."]
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
